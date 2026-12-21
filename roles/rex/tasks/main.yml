@@ -1,0 +1,65 @@
+---
+# Mirrors the apt setup of https://pkgs.superlogical.com/rex/install.sh.
+- name: Require a supported Rex channel and architecture
+  ansible.builtin.assert:
+    that:
+      - rex_channel in ['stable', 'preview', 'snapshot']
+      - ansible_facts.architecture in ['x86_64', 'aarch64']
+    fail_msg: Rex publishes amd64 and arm64 packages on the stable, preview and snapshot channels.
+    quiet: true
+
+# The stable channel publishes no rex-archive-keyring package, so refresh the
+# key on every run, as the installer does, to follow key rotations.
+- name: Download the Rex archive key
+  ansible.builtin.get_url:
+    url: https://pkgs.superlogical.com/rex/keys/rex-archive-keyring.gpg
+    dest: /usr/share/keyrings/rex-archive-keyring.gpg
+    force: true
+    owner: root
+    group: root
+    mode: "0644"
+
+# Ubuntu ships an unrelated Perl tool named rex with a higher version number.
+# Prefer Rex's repository and never install any other rex, including during
+# unattended-upgrades runs or after a release upgrade disables this source.
+- name: Pin the rex package to the Rex repository
+  ansible.builtin.copy:
+    dest: /etc/apt/preferences.d/rex
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      Package: rex
+      Pin: origin pkgs.superlogical.com
+      Pin-Priority: 1001
+
+      Package: rex
+      Pin: release *
+      Pin-Priority: -1
+
+- name: Add the Rex apt repository
+  ansible.builtin.copy:
+    dest: /etc/apt/sources.list.d/rex.sources
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      Types: deb
+      URIs: https://pkgs.superlogical.com/rex/apt
+      Suites: {{ rex_channel }}
+      Components: main
+      Architectures: {{ {'x86_64': 'amd64', 'aarch64': 'arm64'}[ansible_facts.architecture] }}
+      Signed-By: /usr/share/keyrings/rex-archive-keyring.gpg
+
+# Later versions arrive through update.yml or apt upgrade.
+- name: Install Rex
+  ansible.builtin.apt:
+    name: rex
+    state: present
+    update_cache: true
+
+- name: Keep personal Rex servers running after logout
+  ansible.builtin.command: loginctl enable-linger {{ item }}
+  args:
+    creates: /var/lib/systemd/linger/{{ item }}
+  loop: "{{ rex_linger_users }}"

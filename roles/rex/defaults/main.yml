@@ -1,0 +1,8 @@
+---
+# Rex release channel: stable, preview or snapshot.
+rex_channel: stable
+
+# Accounts whose personal Rex server keeps running after they log out
+# (systemd lingering). Each account still runs `rex server install` once.
+rex_linger_users:
+  - "{{ admin_user_name }}"

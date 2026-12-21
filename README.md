@@ -3,7 +3,7 @@
 | Playbook | Roles applied | Target group | When to use |
 |---|---|---|---|
 | `base.yml` | packages, admin_user, ssh_hardening, sysctl, ufw, fail2ban, logrotate | `all` | Every run — first time as the provider's default user, after that as the configured administrator |
-| `devbox.yml` | base + docker, dev_services | `devboxes` | Development machines with Docker, shared PostgreSQL/Redis and an SSH-only firewall |
+| `devbox.yml` | base + docker, dev_services, rex | `devboxes` | Development machines with Docker, shared PostgreSQL/Redis, the Rex terminal server and an SSH-only firewall |
 | `dokploy_server.yml` | base + docker, dokploy | `dokploy_servers` | Dokploy PaaS servers |
 | `k3s_server.yml` | base + k3s, helm, cert_manager, argocd | `k3s_servers` | k3s servers |
 
@@ -24,6 +24,7 @@ host-specific settings belong in the external inventory.
 | [`logrotate`](roles/logrotate/tasks/main.yml) | Installs logrotate and manages system log rotation. | [`logrotate_frequency`, `logrotate_keep`, `logrotate_compress`](roles/logrotate/defaults/main.yml) |
 | [`docker`](roles/docker/tasks/main.yml) | Installs Docker CE, Compose and Buildx from Docker's APT repository; enables Docker, configures log limits/default binding, and adds administrator accounts to the Docker group. | [`docker_users`, `docker_default_bind_ip`, `docker_log_*`](roles/docker/defaults/main.yml) |
 | [`dev_services`](roles/dev_services/tasks/main.yml) | DevBox only: deploys one shared PostgreSQL 18 and Redis instance, loopback ports, persistent volumes and health checks. Requires the Docker role first. | [`dev_services_dir`, `dev_services_postgres_password`](roles/dev_services/defaults/main.yml); [operating guide below](#shared-development-services) |
+| [`rex`](roles/rex/tasks/main.yml) | DevBox only: installs Rex from its APT repository, pinned so Ubuntu's unrelated Perl `rex` package never replaces it, and enables systemd lingering so personal Rex servers keep running after logout. Each account enables its own server once. | [`rex_channel`, `rex_linger_users`](roles/rex/defaults/main.yml); [setup below](#rex-terminal-server) |
 | [`dokploy`](roles/dokploy/tasks/main.yml) | Installs Dokploy through its official installer, including its Swarm application stack and Traefik. Restricts direct dashboard access with Docker-aware firewall rules. | [`dokploy_port`, `dokploy_dashboard_allowed_ips`, `dokploy_public_interface`](roles/dokploy/defaults/main.yml) |
 | [`k3s`](roles/k3s/tasks/main.yml) | Installs the k3s server and copies kubeconfig for the connection user. | [`k3s_version`, `k3s_extra_args`](roles/k3s/defaults/main.yml) |
 | [`helm`](roles/helm/tasks/main.yml) | Installs the Helm CLI using the official Helm installer. | [`helm_version`](roles/helm/defaults/main.yml) |
@@ -229,6 +230,49 @@ The mise-managed tools remain scoped to the development user's home directory.
 The dotfiles repository contains more detail about optional editor and tmux
 plugin setup.
 
+### Rex terminal server
+
+`devbox.yml` installs [Rex](https://www.superlogical.com/rex/docs) from its APT
+repository, writing the same key, `/etc/apt/sources.list.d/rex.sources` and
+`/etc/apt/preferences.d/rex` pin as Rex's own installer. The pin matters: Ubuntu
+also ships an unrelated Perl tool named `rex` with a higher version number. The
+role installs the package and enables lingering; each account then enables its
+own server once, on the devbox:
+
+```bash
+ssh dev@devbox.example.com
+rex server install   # no sudo; starts this account's Rex server at boot
+rex server status
+which -a rex         # expect only /usr/bin/rex
+```
+
+Do not also run `rex server install ssh://…` from a Mac. That form re-runs Rex's
+installer on the devbox and either adds a second per-user copy in `~/.local/bin`
+or, with `--package`, rewrites the APT files this role manages.
+
+The server listens only on local Unix sockets, so the firewall stays SSH-only and
+clients install nothing on the devbox:
+
+- **Mac:** `rex -S ssh://dev@devbox.example.com ...`, or save a label with
+  `rex hosts add devbox ssh://dev@devbox.example.com`. If the label does not
+  appear on another Mac, add it there too.
+- **iPhone/iPad over SSH:** create a key in the Rex app (Settings → Remote Hosts
+  → SSH Key), add its public key to `admin_user_ssh_keys` in the private
+  inventory, re-run the playbook, then add `ssh://dev@devbox.example.com` in the app.
+- **Over Tailscale (optional):** the Rex server has its own Tailscale node, so
+  Ubuntu needs no `tailscaled`. Run `rex server tailscale on` (the first sign-in
+  link appears in `rex server status`), then `rex server tailscale pair` and scan
+  the QR code from the Rex app, signed in to the same tailnet through its
+  built-in Tailscale. The setting lasts until the server restarts, including for
+  a Rex upgrade; `rex server install -- --tailscale` starts the server with it.
+  Confirm with `rex server status` after a restart.
+
+Rex upgrades arrive through `update.yml` or `sudo apt-get install --only-upgrade rex`;
+unattended upgrades install only Ubuntu's packages. An upgrade restarts the Rex
+server and ends programs running in it, so upgrade between work sessions or hold
+it with `sudo apt-mark hold rex`. To change channel, set `rex_channel` and run
+`update.yml` after the playbook.
+
 ### Shared development services
 
 `devbox.yml` runs `dev_services` after `docker`, only for the `devboxes` group.
@@ -397,7 +441,7 @@ old volume is not an automatically current copy of the shared database.
 
 ### Updating system packages
 
-`update.yml` runs `apt upgrade` across all servers (or a subset). Ubuntu's `unattended-upgrades` already handles security patches automatically, so this is for when you want to deliberately update everything:
+`update.yml` runs `apt upgrade` across all servers (or a subset). Ubuntu's `unattended-upgrades` already handles security patches automatically, so this is for when you want to deliberately update everything, including Docker and [Rex](#rex-terminal-server) on devboxes:
 
 ```bash
 # All servers
@@ -482,6 +526,8 @@ Key variables to configure per environment (see `group_vars/`):
 | `packages_extra` | `[]` | Additional APT packages installed for a server profile |
 | `docker_users` | configured administrator | Users added to the `docker` group |
 | `docker_default_bind_ip` | `""` (all interfaces) | Host address for published ports that name none; devboxes use `127.0.0.1` |
+| `rex_channel` | `stable` | Rex release channel: `stable`, `preview` or `snapshot` |
+| `rex_linger_users` | configured administrator | Accounts whose personal Rex server keeps running after logout |
 | `sysctl_settings` | see `roles/sysctl/defaults/main.yml` | Kernel parameters written to `/etc/sysctl.d/99-server-tuning.conf` |
 | `cert_manager_email` | `admin@example.com` | ACME registration email |
 | `cert_manager_staging` | `true` | Use Let's Encrypt staging (set `false` for prod) |
