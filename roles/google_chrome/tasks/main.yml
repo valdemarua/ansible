@@ -1,0 +1,44 @@
+---
+# Headless Chrome for system specs: Cuprite finds it on PATH, and Selenium
+# Manager uses it instead of downloading Chrome for Testing. Its package
+# dependencies bring the shared libraries; no X server is installed or needed.
+- name: Require an architecture Google Chrome supports
+  ansible.builtin.assert:
+    that:
+      - ansible_facts.architecture in ['x86_64', 'aarch64']
+    fail_msg: Google publishes Chrome for amd64 and arm64 only.
+    quiet: true
+
+# After the first install the package owns its signing key and apt source:
+# every install, upgrade and daily cron run rewrites them at these paths. The
+# next two tasks only create them when missing, so they never overwrite it.
+- name: Add the Google signing key
+  ansible.builtin.shell: |
+    set -o pipefail
+    curl -fsSL https://dl.google.com/linux/linux_signing_key.pub | gpg --dearmor -o /usr/share/keyrings/google-chrome.gpg
+  args:
+    executable: /bin/bash
+    creates: /usr/share/keyrings/google-chrome.gpg
+
+- name: Add the Google Chrome apt repository
+  ansible.builtin.copy:
+    dest: /etc/apt/sources.list.d/google-chrome.sources
+    force: false
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      Types: deb
+      URIs: https://dl.google.com/linux/chrome-stable/deb/
+      Suites: stable
+      Components: main
+      Architectures: {{ {'x86_64': 'amd64', 'aarch64': 'arm64'}[ansible_facts.architecture] }}
+      Signed-By: /usr/share/keyrings/google-chrome.gpg
+
+# Later versions arrive through update.yml or apt upgrade.
+- name: Install Google Chrome
+  ansible.builtin.apt:
+    name: google-chrome-stable
+    state: present
+    install_recommends: false
+    update_cache: true

@@ -3,7 +3,7 @@
 | Playbook | Roles applied | Target group | When to use |
 |---|---|---|---|
 | `base.yml` | packages, admin_user, ssh_hardening, sysctl, ufw, fail2ban, logrotate | `all` | Every run — first time as the provider's default user, after that as the configured administrator |
-| `devbox.yml` | base + docker, dev_services, rex | `devboxes` | Development machines with Docker, shared PostgreSQL/Redis, the Rex terminal server and an SSH-only firewall |
+| `devbox.yml` | base + docker, dev_services, rex, google_chrome | `devboxes` | Development machines with Docker, shared PostgreSQL/Redis, the Rex terminal server, headless Chrome for system specs and an SSH-only firewall |
 | `dokploy_server.yml` | base + docker, dokploy | `dokploy_servers` | Dokploy PaaS servers |
 | `k3s_server.yml` | base + k3s, helm, cert_manager, argocd | `k3s_servers` | k3s servers |
 
@@ -25,6 +25,7 @@ host-specific settings belong in the external inventory.
 | [`docker`](roles/docker/tasks/main.yml) | Installs Docker CE, Compose and Buildx from Docker's APT repository; enables Docker, configures log limits/default binding, and adds administrator accounts to the Docker group. | [`docker_users`, `docker_default_bind_ip`, `docker_log_*`](roles/docker/defaults/main.yml) |
 | [`dev_services`](roles/dev_services/tasks/main.yml) | DevBox only: deploys one shared PostgreSQL 18 and Redis instance, loopback ports, persistent volumes and health checks. Requires the Docker role first. | [`dev_services_dir`, `dev_services_postgres_password`](roles/dev_services/defaults/main.yml); [operating guide below](#shared-development-services) |
 | [`rex`](roles/rex/tasks/main.yml) | DevBox only: installs Rex from its APT repository, pinned so Ubuntu's unrelated Perl `rex` package never replaces it, and enables systemd lingering so personal Rex servers keep running after logout. Each account enables its own server once. | [`rex_channel`, `rex_linger_users`](roles/rex/defaults/main.yml); [setup below](#rex-terminal-server) |
+| [`google_chrome`](roles/google_chrome/tasks/main.yml) | DevBox only: installs `google-chrome-stable` (amd64/arm64) without recommended packages, for headless system specs with Cuprite or Selenium. Bootstraps Google's signing key and APT source only when missing; the package maintains them afterwards. | No variables; [notes below](#bootstrapping-a-development-machine) |
 | [`dokploy`](roles/dokploy/tasks/main.yml) | Installs Dokploy through its official installer, including its Swarm application stack and Traefik. Restricts direct dashboard access with Docker-aware firewall rules. | [`dokploy_port`, `dokploy_dashboard_allowed_ips`, `dokploy_public_interface`](roles/dokploy/defaults/main.yml) |
 | [`k3s`](roles/k3s/tasks/main.yml) | Installs the k3s server and copies kubeconfig for the connection user. | [`k3s_version`, `k3s_extra_args`](roles/k3s/defaults/main.yml) |
 | [`helm`](roles/helm/tasks/main.yml) | Installs the Helm CLI using the official Helm installer. | [`helm_version`](roles/helm/defaults/main.yml) |
@@ -184,6 +185,19 @@ ansible-playbook devbox.yml --limit devbox.example.com
 
 The profile also installs Stow and libvips (with its CLI tools) for native
 development. These profile-specific packages are listed in `group_vars/devboxes.yml`.
+PostgreSQL needs no host packages: the `pg` gem's Linux builds bundle the client
+library, and `psql`/`pg_dump` run inside the shared PostgreSQL container.
+
+For system specs, the `google_chrome` role installs `google-chrome-stable` from
+Google's APT repository. Cuprite finds it on `PATH`, and Selenium Manager uses
+it instead of downloading Chrome for Testing. Its package dependencies bring the
+shared libraries Chrome loads; no X server or display is installed, so specs run
+headless (`TEST_BROWSER=chrome`, a visible window, does not work on the server).
+After the first install the package maintains its own signing key and
+`/etc/apt/sources.list.d/google-chrome.sources`, and a daily cron job re-enables
+the source after an Ubuntu release upgrade; the role only creates them when they
+are missing. Chrome updates arrive through `update.yml`; unattended upgrades
+install only Ubuntu's packages.
 
 The profile installs Docker Engine, Compose, and Buildx, and adds the configured
 administrator to the Docker group. Log out and reconnect before using Docker
@@ -441,7 +455,7 @@ old volume is not an automatically current copy of the shared database.
 
 ### Updating system packages
 
-`update.yml` runs `apt upgrade` across all servers (or a subset). Ubuntu's `unattended-upgrades` already handles security patches automatically, so this is for when you want to deliberately update everything, including Docker and [Rex](#rex-terminal-server) on devboxes:
+`update.yml` runs `apt upgrade` across all servers (or a subset). Ubuntu's `unattended-upgrades` already handles security patches automatically, so this is for when you want to deliberately update everything, including Docker, Google Chrome and [Rex](#rex-terminal-server) on devboxes:
 
 ```bash
 # All servers
