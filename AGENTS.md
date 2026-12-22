@@ -6,14 +6,14 @@ variables. Reuse the existing playbooks and external-inventory workflow.
 
 ## Keep changes and tests proportional
 
-- `dev_services` is a small Compose deployment: static service definitions,
-  protected private configuration, and `community.docker.docker_compose_v2`.
+- `dev_services` is a small Compose deployment: static service definitions
+  and `community.docker.docker_compose_v2`.
   Avoid custom lifecycle managers, elaborate test harnesses or general-purpose
   service generation.
-- Run `make check` for Ansible/Compose changes: lint plus three daemon-free
-  configuration tests for secret interpolation, missing credentials and
-  loopback-only core endpoints. This needs the Compose CLI, not a running Docker
-  daemon. Documentation-only changes need no infrastructure test run.
+- Run `make check` for Ansible/Compose changes: lint plus a daemon-free
+  configuration test that the Compose file parses without private inputs and
+  publishes only loopback core endpoints. This needs the Compose CLI, not a
+  running Docker daemon. Documentation-only changes need no infrastructure test run.
 - Run `make test` when changing `packages`, `fail2ban` or `logrotate` and Docker
   is available. One root `molecule/default` scenario applies these roles together,
   checks idempotency, and verifies an extra package, the active SSH jail and valid
@@ -105,7 +105,7 @@ for the expected hosts, connection settings, and key data. Inventory groups:
 
 **Playbook layering** via `import_playbook`:
 - `base.yml` — foundation (packages, admin_user, ssh_hardening, sysctl, ufw, fail2ban, logrotate). Targets `all`. First run: pass `-e ansible_user=ubuntu` (or whatever the provider's default user is) to create the configured administrator. All subsequent runs: use that administrator from inventory. The account defaults to `deploy` for backward compatibility.
-- `devbox.yml` — imports base, then applies `docker`, `dev_services`, `rex` and `google_chrome` for `devboxes`. The profile defaults to a `dev` account with zsh and adds Stow and libvips; use `admin_user_name` to choose a personal account instead. Its UFW profile exposes SSH only, and `docker_default_bind_ip: 127.0.0.1` keeps Docker-published ports (which bypass UFW) on localhost. `dev_services` deploys shared PostgreSQL 18 and Redis from a static Compose file to `/opt/dev-services`, explicitly binding both ports to loopback. Set `dev_services_postgres_password` in private inventory before provisioning; secret file tasks suppress output/diffs. `rex` installs the Rex package from its APT repository with a pin that blocks Ubuntu's unrelated Perl `rex`, and enables lingering; each account enables its own server with `rex server install` on the host. `google_chrome` installs `google-chrome-stable` for headless system specs (Cuprite or Selenium); it only bootstraps Google's key and APT source, which the package maintains afterwards. Runtime/CLI setup remains in dotfiles.
+- `devbox.yml` — imports base, then applies `docker`, `dev_services`, `rex` and `google_chrome` for `devboxes`. The profile defaults to a `dev` account with zsh and adds Stow and libvips; use `admin_user_name` to choose a personal account instead. Its UFW profile exposes SSH only, and `docker_default_bind_ip: 127.0.0.1` keeps Docker-published ports (which bypass UFW) on localhost. `dev_services` deploys shared PostgreSQL 18 and Redis from a static Compose file to `/opt/dev-services`, explicitly binding both ports to loopback. PostgreSQL uses `trust` authentication (no passwords, like a local Homebrew install), so its port must stay loopback-only. `rex` installs the Rex package from its APT repository with a pin that blocks Ubuntu's unrelated Perl `rex`, and enables lingering; each account enables its own server with `rex server install` on the host. `google_chrome` installs `google-chrome-stable` for headless system specs (Cuprite or Selenium); it only bootstraps Google's key and APT source, which the package maintains afterwards. Runtime/CLI setup remains in dotfiles.
 - `dokploy_server.yml` — imports `base.yml`, then installs Docker and Dokploy for `dokploy_servers`. Dokploy owns its application stack and Traefik instance.
 - `k3s_server.yml` — imports `base.yml`, then applies k3s + helm + cert_manager + argocd to `k3s_servers`.
 
@@ -131,9 +131,9 @@ Ubuntu host checks can use the optional Lima workflow; do not create a VM for
 routine changes.
 
 Shared services: `uv run python -m unittest discover -s tests/dev_services -v`
-checks Compose configuration/password rendering without a daemon.
+checks the Compose configuration without a daemon.
 See README for a short manual smoke test on a disposable Ubuntu host. Keep this
-role small: it deploys a static Compose file/private environment and invokes the
+role small: it deploys a static Compose file and invokes the
 Compose module. The Molecule scenario does not cover `docker` or
 `dev_services`. Follow the testing scope and deployment boundaries above.
 

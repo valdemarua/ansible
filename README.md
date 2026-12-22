@@ -23,7 +23,7 @@ host-specific settings belong in the external inventory.
 | [`fail2ban`](roles/fail2ban/tasks/main.yml) | Installs/enables fail2ban and deploys the SSH jail configuration. | [Daemon settings](roles/fail2ban/templates/fail2ban.local), [jail settings](roles/fail2ban/templates/jail.local) |
 | [`logrotate`](roles/logrotate/tasks/main.yml) | Installs logrotate and manages system log rotation. | [`logrotate_frequency`, `logrotate_keep`, `logrotate_compress`](roles/logrotate/defaults/main.yml) |
 | [`docker`](roles/docker/tasks/main.yml) | Installs Docker CE, Compose and Buildx from Docker's APT repository; enables Docker, configures log limits/default binding, and adds administrator accounts to the Docker group. | [`docker_users`, `docker_default_bind_ip`, `docker_log_*`](roles/docker/defaults/main.yml) |
-| [`dev_services`](roles/dev_services/tasks/main.yml) | DevBox only: deploys one shared PostgreSQL 18 and Redis instance, loopback ports, persistent volumes and health checks. Requires the Docker role first. | [`dev_services_dir`, `dev_services_postgres_password`](roles/dev_services/defaults/main.yml); [operating guide below](#shared-development-services) |
+| [`dev_services`](roles/dev_services/tasks/main.yml) | DevBox only: deploys one shared PostgreSQL 18 and Redis instance without passwords, loopback ports, persistent volumes and health checks. Requires the Docker role first. | [`dev_services_dir`](roles/dev_services/defaults/main.yml); [operating guide below](#shared-development-services) |
 | [`rex`](roles/rex/tasks/main.yml) | DevBox only: installs Rex from its APT repository, pinned so Ubuntu's unrelated Perl `rex` package never replaces it, and enables systemd lingering so personal Rex servers keep running after logout. Each account enables its own server once. | [`rex_channel`, `rex_linger_users`](roles/rex/defaults/main.yml); [setup below](#rex-terminal-server) |
 | [`google_chrome`](roles/google_chrome/tasks/main.yml) | DevBox only: installs `google-chrome-stable` (amd64/arm64) without recommended packages, for headless system specs with Cuprite or Selenium. Bootstraps Google's signing key and APT source only when missing; the package maintains them afterwards. | No variables; [notes below](#bootstrapping-a-development-machine) |
 | [`dokploy`](roles/dokploy/tasks/main.yml) | Installs Dokploy through its official installer, including its Swarm application stack and Traefik. Restricts direct dashboard access with Docker-aware firewall rules. | [`dokploy_port`, `dokploy_dashboard_allowed_ips`, `dokploy_public_interface`](roles/dokploy/defaults/main.yml) |
@@ -172,8 +172,7 @@ devbox.example.com ansible_user=admin admin_user_name=admin ansible_become=yes
 ```
 
 Use the provider account for the first run; the inventory account is used from
-the second run onward. First configure the shared PostgreSQL password as described
-under [shared development services](#shared-development-services):
+the second run onward:
 
 ```bash
 # Ubuntu images normally expose the ubuntu account initially.
@@ -300,33 +299,27 @@ lose approximately the last second of Redis writes; persistence is not a backup.
 
 | Service | Host-native endpoint | Authentication / storage |
 |---|---|---|
-| PostgreSQL | `127.0.0.1:5432` | Bootstrap user `postgres`; password from private inventory; volume `dev-services_postgres_data` |
+| PostgreSQL | `127.0.0.1:5432` | Superuser `postgres`; no password (`trust`); volume `dev-services_postgres_data` |
 | Redis | `127.0.0.1:6379` | No password; trusted local development processes only; volume `dev-services_redis_data` |
 
 Both ports bind explicitly to IPv4 loopback, independently of the Docker daemon
 default. Containerized applications cannot reach them through their own
 `127.0.0.1`; design their networking separately before migrating them.
 
-#### Credentials and provisioning
+#### Authentication and provisioning
 
-Set this in your **external inventory's** `group_vars/devboxes.yml` or the
-DevBox's host variables, not in this public repository:
+PostgreSQL uses `trust` authentication, like a local Homebrew install: any
+existing role connects without a password, and a password sent by the client is
+ignored, so configurations such as `postgres`/`postgres` keep working. The
+loopback-only port is the safety boundary: never publish 5432 beyond
+`127.0.0.1`, and treat every process on the DevBox as trusted. Docker-group
+membership is root-equivalent anyway; this is not isolation between untrusted
+developers or agents.
 
-```yaml
-dev_services_postgres_password: "replace-with-a-unique-private-password"
-# Optional; normally leave this unchanged:
-# dev_services_dir: /opt/dev-services
-```
-
-Use a nonempty single-line string. Quotes, backslashes, dollar signs and Unicode
-are supported. Ansible Vault can encrypt the private variable file; pass
-`--ask-vault-pass` or your configured vault identity when provisioning.
-The role rejects missing credentials before changing shared-service files and
-suppresses secret values/diffs in Ansible output. It creates the directory as
-`root:docker` mode `0750` and `.env` as `root:docker` mode `0640`. The existing
-Docker administrator can read them and run Compose after reconnecting for group
-membership to take effect. Docker-group membership is root-equivalent; this is
-not isolation between untrusted developers or agents.
+No inventory variables are required; `dev_services_dir` (default
+`/opt/dev-services`) moves the shared directory. The role creates it as
+`root:docker` mode `0750`. The Docker administrator can run Compose there after
+reconnecting for group membership to take effect.
 
 ```bash
 ansible-playbook devbox.yml --limit your-devbox
@@ -340,7 +333,7 @@ docker compose exec redis redis-cli ping
 
 The default run targets only PostgreSQL/Redis, pulls missing images and avoids
 unnecessary recreation. Provisioning restarts a stopped default service.
-`--check` validates inputs and predicts file changes, but skips Compose
+`--check` predicts file changes, but skips Compose
 startup; it cannot verify readiness. A pending Docker configuration
 restart is applied before services start. No additional systemd unit, automatic
 image updater or Docker pruning is installed.
@@ -350,9 +343,7 @@ Before first deployment, inspect occupied ports with `sudo ss -ltnp` and
 5432 or 6379; it does not stop the other listener. Back up any
 retained data, then deliberately stop/migrate the project-local instance. Do not
 delete its volume. A failed Compose deployment can be inspected using `docker
-compose ps -a` and `docker compose logs` from the shared directory. Avoid sharing
-resolved `docker compose config`, `.env` or container inspection output: they
-can contain the PostgreSQL password.
+compose ps -a` and `docker compose logs` from the shared directory.
 
 #### Project databases and parallel tests
 
@@ -361,14 +352,15 @@ Use separate non-superuser application roles and databases. From the interactive
 
 ```sql
 CREATE ROLE content_flow LOGIN CREATEDB;
-\password content_flow
 CREATE DATABASE content_flow_development OWNER content_flow;
 CREATE DATABASE content_flow_test_worktree_a OWNER content_flow;
 CREATE DATABASE content_flow_test_worktree_b OWNER content_flow;
 ```
 
-Use that application's role/password in its host-native database configuration
-with host `127.0.0.1`, port `5432`, and its own database name. Grant `CREATEDB`
+Use that application's role in its host-native database configuration with
+host `127.0.0.1`, port `5432`, and its own database name; no password is needed.
+An application whose configuration defaults to another port (for example a
+project Compose file's `5433`) needs its port override set to `5432`. Grant `CREATEDB`
 only when framework test setup needs it. Include project, worktree and parallel
 worker identity in test database names; a test suite must never drop or recreate
 another worktree's database. Different projects should have different roles.
@@ -396,7 +388,7 @@ them. Add services at the appropriate location:
 |---|---|
 | Project-specific OpenSearch, Selenium, Memcached or another dependency | That application's `compose.yaml` / `docker-compose.yml`. Start the named service explicitly, for example `docker compose up -d opensearch`, after checking that `depends_on` will not also start duplicate PostgreSQL/Redis instances. |
 | A service deliberately shared by several DevBox projects | Add its definition to [`roles/dev_services/files/compose.yaml`](roles/dev_services/files/compose.yaml). Use an explicit tested image, loopback-only port and health check; add persistence where appropriate. Use a separate Compose profile for optional services so ordinary provisioning does not pull or start them. |
-| Credentials for a future shared service | Add role-prefixed private inputs in [`roles/dev_services/defaults/main.yml`](roles/dev_services/defaults/main.yml), render them in [`templates/dev-services.env.j2`](roles/dev_services/templates/dev-services.env.j2), and validate them when that service is requested. Supply real values only through the external inventory. |
+| Credentials for a future shared service | Add role-prefixed private inputs in [`roles/dev_services/defaults/main.yml`](roles/dev_services/defaults/main.yml), render them into a private env file beside the Compose file with output and diffs suppressed, and validate them when that service is requested. Supply real values only through the external inventory. |
 | A change to which shared services Ansible starts | Update the explicit `services` list in [`roles/dev_services/tasks/main.yml`](roles/dev_services/tasks/main.yml), tests under [`tests/dev_services/`](tests/dev_services/) and this guide. Keep optional services outside that list. |
 
 For future optional MySQL/MariaDB profiles, reserve `127.0.0.1:3306` and
@@ -444,9 +436,10 @@ refresh cached images. Do not run `down -v`, remove volumes or prune Docker.
 
 Changing the PostgreSQL major version requires a separate tested migration
 (`pg_dump`/restore or `pg_upgrade`); changing the tag alone cannot upgrade the
-data directory. Changing `.env` alone does not rotate an initialized database
-password: use `\password postgres` in `psql` as well, then update the private
-inventory and reprovision during the same controlled operation.
+data directory. `POSTGRES_HOST_AUTH_METHOD` takes effect only when the data
+volume is first initialized: a volume created earlier with a password keeps
+password authentication in its `pg_hba.conf` until that file is edited and
+PostgreSQL reloaded, or the data is restored into a fresh volume.
 
 For application rollback, stop its use of the shared endpoint and deliberately
 restart its original Compose service with its retained volume, resolving port
@@ -620,11 +613,11 @@ Daemon-free configuration checks require the Docker Compose CLI:
 uv run python -m unittest discover -s tests/dev_services -v
 ```
 
-They check literal credential rendering, rejection of missing credentials and
-loopback-only core endpoints without pulling images or starting containers.
+They check that the Compose file parses without private inputs and publishes only
+loopback core endpoints, without pulling images or starting containers.
 
 For a manual smoke test, use a disposable Ubuntu host in a test inventory's
-`devboxes` group, with test SSH keys and a synthetic PostgreSQL password. Run
+`devboxes` group, with test SSH keys. Run
 `devbox.yml` against that explicit inventory/host twice and check that the second
 run reports no changes. From `/opt/dev-services` on that host:
 

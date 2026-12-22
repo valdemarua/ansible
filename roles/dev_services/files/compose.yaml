@@ -7,7 +7,9 @@ services:
     pull_policy: missing
     restart: unless-stopped
     environment:
-      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?Set the PostgreSQL password through Ansible inventory}"
+      # No passwords, like a local Homebrew PostgreSQL: the port is reachable
+      # only from the DevBox itself. Applied when the data volume is initialized.
+      POSTGRES_HOST_AUTH_METHOD: trust
     ports:
       - "127.0.0.1:5432:5432"
     volumes:
