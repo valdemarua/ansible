@@ -46,6 +46,12 @@ variables. Reuse the existing playbooks and external-inventory workflow.
   migration. Use explicit test inventories for checks and obtain separate
   direction before deploying to a live host.
 
+## Git workflow
+
+- Commit finished work directly to `master` once its checks pass; do not create
+  feature branches or pull requests unless asked. Keep the history linear.
+- Push only when asked.
+
 ## Commands
 
 **Install all dependencies (Python deps + Ansible Galaxy collections):**
