@@ -272,19 +272,61 @@ clients install nothing on the devbox:
 - **iPhone/iPad over SSH:** create a key in the Rex app (Settings → Remote Hosts
   → SSH Key), add its public key to `admin_user_ssh_keys` in the private
   inventory, re-run the playbook, then add `ssh://dev@devbox.example.com` in the app.
-- **Over Tailscale (optional):** the Rex server has its own Tailscale node, so
-  Ubuntu needs no `tailscaled`. Run `rex server tailscale on` (the first sign-in
-  link appears in `rex server status`), then `rex server tailscale pair` and scan
-  the QR code from the Rex app, signed in to the same tailnet through its
-  built-in Tailscale. The setting lasts until the server restarts, including for
-  a Rex upgrade; `rex server install -- --tailscale` starts the server with it.
-  Confirm with `rex server status` after a restart.
+- **Over Tailscale (optional):** no SSH key or open port is needed; see
+  [Rex over Tailscale](#rex-over-tailscale) below.
 
 Rex upgrades arrive through `update.yml` or `sudo apt-get install --only-upgrade rex`;
 unattended upgrades install only Ubuntu's packages. An upgrade restarts the Rex
 server and ends programs running in it, so upgrade between work sessions or hold
 it with `sudo apt-mark hold rex`. To change channel, set `rex_channel` and run
 `update.yml` after the playbook.
+
+#### Rex over Tailscale
+
+The Rex server runs its own embedded Tailscale node, so Ubuntu needs no
+`tailscaled` and UFW stays SSH-only. Phones and other Macs reach Rex over the
+tailnet. On the devbox, as the account that runs the server:
+
+```bash
+rex server tailscale login   # prints a sign-in link; open it and approve the node
+rex server tailscale on      # serve Rex at https://<node>.<tailnet>.ts.net
+rex server status            # wait for "tailscale: running" and an https: address
+rex server tailscale pair    # QR code holding that address
+```
+
+Run `pair` after `on` reports the HTTPS address. In the Rex app, sign in to the
+**same tailnet** through its built-in Tailscale, then tap "Pair via QR Code" or
+add the `https://` address manually. The QR code contains only the address, not
+a credential. Seeing another of your Rex servers in the app confirms the device
+is on that tailnet.
+
+`rex server tailscale on` lasts only until the server restarts, including after
+a reboot or Rex upgrade. To start the server with Tailscale every time, rerun
+the installer with the server flag (safe to repeat; it replaces the earlier
+configuration):
+
+```bash
+rex server install -- --tailscale
+# optionally name the node instead of the default "rex":
+# rex server install -- --tailscale --tailscale-hostname devbox
+```
+
+This restarts the Rex server and ends programs running in it, so do it between
+work sessions. Afterwards `rex server status` should again show
+`tailscale: running`. Renaming the node (`--tailscale-hostname` or
+`rex server tailscale rename`) changes its address; pair the clients again.
+
+If a client finds the node but cannot connect, check the server log:
+
+```bash
+journalctl --user -u rex.service --since -1h | grep -iE 'tailscale|certificate|TLS'
+```
+
+`tailnet https certificate request failed` followed by `TLS handshake error`
+from the client's `100.x` address means the node never obtained its HTTPS
+certificate, often because of a transient Tailscale control-plane error. Rex does
+not retry on its own; request it again with
+`rex server tailscale off && rex server tailscale on`.
 
 ### Shared development services
 
