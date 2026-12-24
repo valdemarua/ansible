@@ -48,9 +48,9 @@ variables. Reuse the existing playbooks and external-inventory workflow.
 
 ## Git workflow
 
-- Commit finished work directly to `master` once its checks pass; do not create
-  feature branches or pull requests unless asked. Keep the history linear.
-- Push only when asked.
+- Commit and push finished work directly to `master` once its checks pass; do
+  not create feature branches or pull requests unless asked. Keep the history
+  linear.
 
 ## Commands
 
