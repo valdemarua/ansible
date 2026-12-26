@@ -1,0 +1,7 @@
+---
+# Hermes's chat gateways connect outbound, so the firewall keeps the default
+# SSH-only profile. Add host packages for Hermes to packages_extra here.
+
+# Published container ports stay on localhost; reach Hermes's optional API and
+# dashboard over an SSH tunnel.
+docker_default_bind_ip: "127.0.0.1"

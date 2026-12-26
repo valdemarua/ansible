@@ -13,6 +13,9 @@ your-base-server.com ansible_user=deploy ansible_become=yes
 # your-custom-devbox.com ansible_user=admin admin_user_name=admin ansible_become=yes
 your-devbox.com ansible_user=dev ansible_become=yes
 
+[hermes_servers]
+your-hermes-server.com ansible_user=deploy ansible_become=yes
+
 # Local test VM — run bin/vm-setup to create and populate hosts.local
 [test]
 # 192.168.64.x  ansible_user=deploy ansible_become=yes

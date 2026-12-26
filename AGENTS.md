@@ -69,6 +69,7 @@ ansible-playbook base.yml --limit your-server.com -e ansible_user=root
 ansible-playbook base.yml --limit your-server.com
 ansible-playbook devbox.yml --limit your-devbox.com
 ansible-playbook dokploy_server.yml --limit your-server.com
+ansible-playbook hermes_server.yml --limit your-server.com
 ansible-playbook k3s_server.yml --limit your-server.com
 ```
 
@@ -103,6 +104,7 @@ for the expected hosts, connection settings, and key data. Inventory groups:
 - `[dokploy_servers]` — `dokploy_server.yml`
 - `[devboxes]` — `devbox.yml`; defaults to the `dev` administrator, overridable per host
 - `[k3s_servers]` — `k3s_server.yml`
+- `[hermes_servers]` — `hermes_server.yml`
 - `[test]` — local Lima VM, populated by `bin/vm-setup` into `hosts.local`
 
 `ansible.cfg` sets `inventory = ./hosts` with `host_key_checking = False` always on.
@@ -113,12 +115,14 @@ for the expected hosts, connection settings, and key data. Inventory groups:
 - `base.yml` — foundation (packages, admin_user, ssh_hardening, sysctl, ufw, fail2ban, logrotate). Targets `all`. First run: pass `-e ansible_user=ubuntu` (or whatever the provider's default user is) to create the configured administrator. All subsequent runs: use that administrator from inventory. The account defaults to `deploy` for backward compatibility.
 - `devbox.yml` — imports base, then applies `docker`, `dev_services`, `rex` and `google_chrome` for `devboxes`. The profile defaults to a `dev` account with zsh and adds Stow, libvips, `libpq-dev` (for source builds of the `pg` gem) and `postgresql-client`; use `admin_user_name` to choose a personal account instead. Its UFW profile exposes SSH only, and `docker_default_bind_ip: 127.0.0.1` keeps Docker-published ports (which bypass UFW) on localhost. `dev_services` deploys shared PostgreSQL 18 and Redis from a static Compose file to `/opt/dev-services`, explicitly binding both ports to loopback. PostgreSQL uses `trust` authentication (no passwords, like a local Homebrew install), so its port must stay loopback-only; the role also creates a superuser named after the administrator, so applications configure only `host: 127.0.0.1` and their database names. `rex` installs the Rex package from its APT repository with a pin that blocks Ubuntu's unrelated Perl `rex`, and enables lingering; each account enables its own server with `rex server install` on the host. `google_chrome` installs `google-chrome-stable` for headless system specs (Cuprite or Selenium); it only bootstraps Google's key and APT source, which the package maintains afterwards. Runtime/CLI setup remains in dotfiles.
 - `dokploy_server.yml` — imports `base.yml`, then installs Docker and Dokploy for `dokploy_servers`. Dokploy owns its application stack and Traefik instance.
+- `hermes_server.yml` — imports `base.yml`, then installs Docker for `hermes_servers`, with the SSH-only firewall and `docker_default_bind_ip: 127.0.0.1`. Hermes Agent runs from its official image, started by hand; its credentials stay on the server, and Ansible does not manage it.
 - `k3s_server.yml` — imports `base.yml`, then applies k3s + helm + cert_manager + argocd to `k3s_servers`.
 
 **Variables** live in `group_vars/`:
 - `group_vars/all.yml` — `ufw_ssh_port`, `timezone`
 - `group_vars/devboxes.yml` — development administrator defaults and additional packages
 - `group_vars/dokploy_servers.yml` — public web ports
+- `group_vars/hermes_servers.yml` — loopback Docker bind address; extra packages for Hermes go here
 - `group_vars/k3s_servers.yml` — `cert_manager_email`, `cert_manager_staging`, `argocd_chart_version`, public web ports
 
 **TLS strategy by playbook:**

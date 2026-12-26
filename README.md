@@ -5,6 +5,7 @@
 | `base.yml` | packages, admin_user, ssh_hardening, sysctl, ufw, fail2ban, logrotate | `all` | Every run — first time as the provider's default user, after that as the configured administrator |
 | `devbox.yml` | base + docker, dev_services, rex, google_chrome | `devboxes` | Development machines with Docker, shared PostgreSQL/Redis, the Rex terminal server, headless Chrome for system specs and an SSH-only firewall |
 | `dokploy_server.yml` | base + docker, dokploy | `dokploy_servers` | Dokploy PaaS servers |
+| `hermes_server.yml` | base + docker | `hermes_servers` | A [Hermes Agent](#hermes-agent-server) VPS: Docker with loopback-only published ports and an SSH-only firewall |
 | `k3s_server.yml` | base + k3s, helm, cert_manager, argocd | `k3s_servers` | k3s servers |
 
 ## Roles
@@ -512,6 +513,60 @@ restart its original Compose service with its retained volume, resolving port
 conflicts first. Reconcile writes made after cutover before switching back; an
 old volume is not an automatically current copy of the shared database.
 
+### Hermes Agent server
+
+`hermes_server.yml` prepares a VPS for [Hermes Agent](https://hermesagent.com/docs)
+in its official Docker image: the base profile, Docker, an SSH-only firewall and
+`docker_default_bind_ip: 127.0.0.1`. Ansible does not install or configure
+Hermes; its API keys and chat tokens stay on the server, in `~/.hermes/.env`.
+
+```ini
+[hermes_servers]
+hermes ansible_host=192.0.2.30 ansible_user=deploy
+```
+
+```bash
+ansible-playbook hermes_server.yml --limit hermes -e ansible_user=root  # first run
+ansible-playbook hermes_server.yml --limit hermes
+```
+
+Then, as the administrator on the server (reconnect first so the `docker` group
+applies):
+
+```bash
+mkdir -p ~/.hermes
+# Interactive setup: model provider, API keys and chat platforms.
+docker run -it --rm -e HERMES_UID="$(id -u)" -e HERMES_GID="$(id -g)" \
+  -v ~/.hermes:/opt/data nousresearch/hermes-agent:stable setup
+
+# The gateway; Docker restarts it after crashes and reboots. No ports published.
+docker run -d --name hermes --restart unless-stopped \
+  -e HERMES_UID="$(id -u)" -e HERMES_GID="$(id -g)" \
+  -v ~/.hermes:/opt/data nousresearch/hermes-agent:stable gateway run
+docker logs --tail 50 hermes
+```
+
+`HERMES_UID`/`HERMES_GID` keep `~/.hermes` owned by the administrator instead of
+the image's UID 10000. `~/.hermes` holds all Hermes state, including credentials:
+back it up, and never make it world-readable. Never run two gateway containers
+against the same directory.
+
+- **Access:** a bot that runs shell commands must answer only you. Set
+  `TELEGRAM_ALLOWED_USERS` (your numeric Telegram ID) in `~/.hermes/.env`, or the
+  equivalent for other platforms, and never `GATEWAY_ALLOW_ALL_USERS=true`.
+- **Isolation:** the default `local` terminal backend runs commands inside the
+  Hermes container. Do not mount the Docker socket or host directories into it;
+  either gives the agent the host. Give it its own narrowly scoped tokens, not a
+  personal GitHub key.
+- **Ports:** chat gateways need only outbound connections. To use the optional
+  API (8642) or dashboard (9119), add `-p 127.0.0.1:8642:8642` and reach it with
+  `ssh -N -L 8642:127.0.0.1:8642 hermes`.
+- **Updates:** `hermes update` does not work in Docker. Run `docker pull
+  nousresearch/hermes-agent:stable`, then `docker rm -f hermes` and the gateway
+  command again. Use an `X.Y.Z` tag instead of `stable` to control upgrades.
+- **Host packages:** the image brings Hermes's tools. If Hermes ever needs one on
+  the host, add it to `packages_extra` in `group_vars/hermes_servers.yml`.
+
 ### Updating system packages
 
 `update.yml` runs `apt upgrade` across all servers (or a subset). Ubuntu's `unattended-upgrades` already handles security patches automatically, so this is for when you want to deliberately update everything, including Docker, Google Chrome and [Rex](#rex-terminal-server) on devboxes:
@@ -598,7 +653,7 @@ Key variables to configure per environment (see `group_vars/`):
 | `ufw_allowed_udp_ports` | `[]` | Additional UDP ports opened for a server profile |
 | `packages_extra` | `[]` | Additional APT packages installed for a server profile |
 | `docker_users` | configured administrator | Users added to the `docker` group |
-| `docker_default_bind_ip` | `""` (all interfaces) | Host address for published ports that name none; devboxes use `127.0.0.1` |
+| `docker_default_bind_ip` | `""` (all interfaces) | Host address for published ports that name none; devboxes and Hermes servers use `127.0.0.1` |
 | `rex_channel` | `stable` | Rex release channel: `stable`, `preview` or `snapshot` |
 | `rex_linger_users` | configured administrator | Accounts whose personal Rex server keeps running after logout |
 | `sysctl_settings` | see `roles/sysctl/defaults/main.yml` | Kernel parameters written to `/etc/sysctl.d/99-server-tuning.conf` |

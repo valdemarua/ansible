@@ -1,0 +1,11 @@
+---
+- name: Base server setup
+  ansible.builtin.import_playbook: base.yml
+
+# Hermes Agent itself runs from its official image; see README.
+- name: Hermes Agent server setup
+  hosts: hermes_servers
+  become: true
+
+  roles:
+    - docker
