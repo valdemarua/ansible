@@ -5,6 +5,8 @@ admin_user_shell: /bin/zsh
 packages_extra:
   - stow
   - libvips-tools
+  # Headers for building the pg gem when a lockfile lacks this machine's platform.
+  - libpq-dev
 
 # Published container ports stay on localhost; reach them over an SSH tunnel.
 docker_default_bind_ip: "127.0.0.1"

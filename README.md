@@ -182,10 +182,14 @@ ansible-playbook devbox.yml --limit devbox.example.com -e ansible_user=ubuntu
 ansible-playbook devbox.yml --limit devbox.example.com
 ```
 
-The profile also installs Stow and libvips (with its CLI tools) for native
-development. These profile-specific packages are listed in `group_vars/devboxes.yml`.
-PostgreSQL needs no host packages: the `pg` gem's Linux builds bundle the client
-library, and `psql`/`pg_dump` run inside the shared PostgreSQL container.
+The profile also installs Stow, libvips (with its CLI tools) and `libpq-dev` for
+native development. These profile-specific packages are listed in
+`group_vars/devboxes.yml`. The `pg` gem's prebuilt Linux gems bundle the client
+library, but Bundler uses them only when `Gemfile.lock` lists the machine's
+platform. Many lockfiles list only `x86_64-linux`, so on an ARM DevBox Bundler
+compiles `pg` from source against `libpq-dev` instead. Running
+`bundle lock --add-platform aarch64-linux` in the application lets it use the
+prebuilt gem. `psql`/`pg_dump` run inside the shared PostgreSQL container.
 
 For system specs, the `google_chrome` role installs `google-chrome-stable` from
 Google's APT repository. Cuprite finds it on `PATH`, and Selenium Manager uses
