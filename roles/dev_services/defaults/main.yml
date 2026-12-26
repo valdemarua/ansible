@@ -1,2 +1,7 @@
 ---
 dev_services_dir: /opt/dev-services
+
+# PostgreSQL superuser created beside the bootstrap "postgres" role. Rails and
+# other libpq clients connect as the operating-system user when no username is
+# configured, so applications need only a host and their database names.
+dev_services_postgres_superuser: "{{ admin_user_name }}"

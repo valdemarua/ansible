@@ -23,7 +23,7 @@ host-specific settings belong in the external inventory.
 | [`fail2ban`](roles/fail2ban/tasks/main.yml) | Installs/enables fail2ban and deploys the SSH jail configuration. | [Daemon settings](roles/fail2ban/templates/fail2ban.local), [jail settings](roles/fail2ban/templates/jail.local) |
 | [`logrotate`](roles/logrotate/tasks/main.yml) | Installs logrotate and manages system log rotation. | [`logrotate_frequency`, `logrotate_keep`, `logrotate_compress`](roles/logrotate/defaults/main.yml) |
 | [`docker`](roles/docker/tasks/main.yml) | Installs Docker CE, Compose and Buildx from Docker's APT repository; enables Docker, configures log limits/default binding, and adds administrator accounts to the Docker group. | [`docker_users`, `docker_default_bind_ip`, `docker_log_*`](roles/docker/defaults/main.yml) |
-| [`dev_services`](roles/dev_services/tasks/main.yml) | DevBox only: deploys one shared PostgreSQL 18 and Redis instance without passwords, loopback ports, persistent volumes and health checks. Requires the Docker role first. | [`dev_services_dir`](roles/dev_services/defaults/main.yml); [operating guide below](#shared-development-services) |
+| [`dev_services`](roles/dev_services/tasks/main.yml) | DevBox only: deploys one shared PostgreSQL 18 and Redis instance without passwords, loopback ports, persistent volumes and health checks, and creates a PostgreSQL superuser named after the administrator. Requires the Docker role first. | [`dev_services_dir`, `dev_services_postgres_superuser`](roles/dev_services/defaults/main.yml); [operating guide below](#shared-development-services) |
 | [`rex`](roles/rex/tasks/main.yml) | DevBox only: installs Rex from its APT repository, pinned so Ubuntu's unrelated Perl `rex` package never replaces it, and enables systemd lingering so personal Rex servers keep running after logout. Each account enables its own server once. | [`rex_channel`, `rex_linger_users`](roles/rex/defaults/main.yml); [setup below](#rex-terminal-server) |
 | [`google_chrome`](roles/google_chrome/tasks/main.yml) | DevBox only: installs `google-chrome-stable` (amd64/arm64) without recommended packages, for headless system specs with Cuprite or Selenium. Bootstraps Google's signing key and APT source only when missing; the package maintains them afterwards. | No variables; [notes below](#bootstrapping-a-development-machine) |
 | [`dokploy`](roles/dokploy/tasks/main.yml) | Installs Dokploy through its official installer, including its Swarm application stack and Traefik. Restricts direct dashboard access with Docker-aware firewall rules. | [`dokploy_port`, `dokploy_dashboard_allowed_ips`, `dokploy_public_interface`](roles/dokploy/defaults/main.yml) |
@@ -182,14 +182,15 @@ ansible-playbook devbox.yml --limit devbox.example.com -e ansible_user=ubuntu
 ansible-playbook devbox.yml --limit devbox.example.com
 ```
 
-The profile also installs Stow, libvips (with its CLI tools) and `libpq-dev` for
-native development. These profile-specific packages are listed in
+The profile also installs Stow, libvips (with its CLI tools), `libpq-dev` for
+native development and `postgresql-client` for `psql`. These profile-specific packages are listed in
 `group_vars/devboxes.yml`. The `pg` gem's prebuilt Linux gems bundle the client
 library, but Bundler uses them only when `Gemfile.lock` lists the machine's
 platform. Many lockfiles list only `x86_64-linux`, so on an ARM DevBox Bundler
 compiles `pg` from source against `libpq-dev` instead. Running
 `bundle lock --add-platform aarch64-linux` in the application lets it use the
-prebuilt gem. `psql`/`pg_dump` run inside the shared PostgreSQL container.
+prebuilt gem. `psql -h 127.0.0.1` (and `rails dbconsole`) reach the shared
+PostgreSQL from the host.
 
 For system specs, the `google_chrome` role installs `google-chrome-stable` from
 Google's APT repository. Cuprite finds it on `PATH`, and Selenium Manager uses
@@ -345,7 +346,7 @@ lose approximately the last second of Redis writes; persistence is not a backup.
 
 | Service | Host-native endpoint | Authentication / storage |
 |---|---|---|
-| PostgreSQL | `127.0.0.1:5432` | Superuser `postgres`; no password (`trust`); volume `dev-services_postgres_data` |
+| PostgreSQL | `127.0.0.1:5432` | Superusers `postgres` and the administrator (`dev`); no password (`trust`); volume `dev-services_postgres_data` |
 | Redis | `127.0.0.1:6379` | No password; trusted local development processes only; volume `dev-services_redis_data` |
 
 Both ports bind explicitly to IPv4 loopback, independently of the Docker daemon
@@ -363,7 +364,10 @@ membership is root-equivalent anyway; this is not isolation between untrusted
 developers or agents.
 
 No inventory variables are required; `dev_services_dir` (default
-`/opt/dev-services`) moves the shared directory. The role creates it as
+`/opt/dev-services`) moves the shared directory. After startup the role creates
+a superuser role, and a database of the same name for plain `psql`, named by
+`dev_services_postgres_superuser` (default: `admin_user_name`). It only creates
+what is missing and never alters an existing role. The role creates it as
 `root:docker` mode `0750`. The Docker administrator can run Compose there after
 reconnecting for group membership to take effect.
 
@@ -391,25 +395,40 @@ retained data, then deliberately stop/migrate the project-local instance. Do not
 delete its volume. A failed Compose deployment can be inspected using `docker
 compose ps -a` and `docker compose logs` from the shared directory.
 
-#### Project databases and parallel tests
+#### Application configuration
 
-Use separate non-superuser application roles and databases. From the interactive
-`psql` session above, for example:
+When no username is configured, Rails and other libpq clients connect as the
+operating-system user, which is the superuser the role creates. Applications
+therefore need only a host and their own database names; no user or password
+goes into the repository:
 
-```sql
-CREATE ROLE content_flow LOGIN CREATEDB;
-CREATE DATABASE content_flow_development OWNER content_flow;
-CREATE DATABASE content_flow_test_worktree_a OWNER content_flow;
-CREATE DATABASE content_flow_test_worktree_b OWNER content_flow;
+```yaml
+default: &default
+  adapter: postgresql
+  encoding: unicode
+  host: 127.0.0.1
+  pool: <%= ENV.fetch("RAILS_MAX_THREADS") { 5 } %>
+
+development:
+  <<: *default
+  database: myapp_development
+
+test:
+  <<: *default
+  database: myapp_test
 ```
 
-Use that application's role in its host-native database configuration with
-host `127.0.0.1`, port `5432`, and its own database name; no password is needed.
-An application whose configuration defaults to another port (for example a
-project Compose file's `5433`) needs its port override set to `5432`. Grant `CREATEDB`
-only when framework test setup needs it. Include project, worktree and parallel
-worker identity in test database names; a test suite must never drop or recreate
-another worktree's database. Different projects should have different roles.
+`host: 127.0.0.1` is required: PostgreSQL runs in Docker, so the host has no
+local Unix socket. Leave out `username`, `password` and `port`; the standard
+`PGUSER`, `PGPASSWORD` and `PGPORT` environment variables can still override
+them. The same file works with Homebrew PostgreSQL on macOS, which creates a
+superuser named after the Mac account and trusts local connections. A CI
+`DATABASE_URL` takes precedence over the file, so CI configuration is unchanged.
+Configurations that still name `postgres`/`postgres` also keep working.
+
+Database names are the only separation between applications. Every
+application, worktree and parallel test worker needs its own names; a test suite
+must never drop or recreate another project's or worktree's database.
 
 For Redis, allocate distinct database indexes and key prefixes per project,
 environment and worktree. Redis has a finite number of logical databases; keep
@@ -418,11 +437,12 @@ the allocation documented in the application. Prefixes **do not protect against
 that requires destructive resets needs its own isolated Redis instance or a
 safe application-specific reset strategy before adoption.
 
-Existing project Compose files remain available for standalone use. On DevBox,
-agents should use the shared endpoints rather than starting duplicate database
-containers. Application repository changes and data migration are separate from
-this infrastructure change. Verify extensions, client compatibility, database
-names and test isolation before switching each application.
+On DevBox, use the shared endpoints rather than starting duplicate database
+containers; remove PostgreSQL/Redis from application development Compose files
+once the application uses them. Application repository changes and data
+migration are separate from this infrastructure change. Verify extensions,
+client compatibility, database names and test isolation before switching each
+application.
 
 #### Adding other services when needed
 

@@ -34,3 +34,20 @@
     wait_timeout: 180
   # On a fresh host --check does not create the directory or install Compose.
   when: not ansible_check_mode
+
+# Creates the role (and a database of the same name, for plain psql) only when
+# missing; an existing role is left as it is.
+- name: Create PostgreSQL superuser for the administrator
+  community.docker.docker_compose_v2_exec:
+    project_src: "{{ dev_services_dir }}"
+    service: postgres
+    tty: false
+    argv: [psql, -X, -U, postgres, -v, ON_ERROR_STOP=1, -v, "role={{ dev_services_postgres_superuser }}"]
+    stdin: |
+      SELECT format('CREATE ROLE %I LOGIN SUPERUSER', :'role')
+        WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = :'role') \gexec
+      SELECT format('CREATE DATABASE %I OWNER %I', :'role', :'role')
+        WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = :'role') \gexec
+  register: dev_services_postgres_superuser_result
+  changed_when: "'CREATE ' in dev_services_postgres_superuser_result.stdout"
+  when: not ansible_check_mode
